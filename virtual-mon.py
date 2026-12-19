@@ -1,45 +1,27 @@
 #!/usr/bin/env python3
 """Create a virtual monitor (for UU Remote / uuyc) via Mutter's ScreenCast API.
 
-Usage: virtual-mon.py [width height fps] [--modes WxH,WxH,...] [--keep-alive]
-                      [--no-modes] [--cursor-mode N] [--quiet]
+Fixed setup: exactly one 3840x2160@60 mode with preferred-scale 1.5
+(logical 2560x1440). No mode/scale options: a single exposed mode makes
+mutter reject client-side resolution switches, which are the screen-
+corruption trigger on this stack (README: Troubleshooting). Fractional
+scale itself remains the known risk factor — if a captured view ever
+corrupts, reconnect uuyc; a mid-capture scale change is the suspect.
 
-  width height fps   single virtual monitor mode (e.g. 3840 2160 60)
-  --modes LIST       comma-separated mode list; the monitor exposes ALL of them
-                     so the resolution can be changed from the UU Remote client
-                     (first entry = preferred/default). fps applies to all.
-                     Each entry is WxH or WxH@SCALE (scale = UI scale factor
-                     for that mode, e.g. 3840x2160@2).
-                     Example: --modes 2560x1440,3840x2160
-  (no mode args)     default to the multi-resolution list above
+Usage: virtual-mon.py [--cursor-mode N] [--keep-alive] [--quiet]
 
-Default scaling: none — modes come up at mutter's default (integer) scale.
-Fractional scales are deliberately NOT used by default: on mutter 50.1 they
-corrupt the rendered screen of this virtual-monitor setup (reproduced
-2026-12-19: 4K@1.5 corrupted within minutes of being applied; the corruption
-is session-level — a uuyc reconnect clears it — but fractional scales made it
-recur soonest). The default mode list therefore starts at 2560x1440 —
-the same logical desktop area as 4K@1.5 (2560x1440) but with integer scaling
-and half the capture/encode pixel load. WxH@SCALE in --modes still requests a
-scale explicitly (not recommended on this stack).
-  --keep-alive       ALSO consume the stream locally (off by default — see below)
-  --no-modes         don't pass `modes` to RecordVirtual (legacy behaviour;
-                     the monitor then only appears once a consumer negotiates
-                     a format — do not use with uuyc)
   --cursor-mode N    0=hidden 1=embedded 2=metadata (default 2)
+  --keep-alive       ALSO consume the stream locally (off by default —
+                     harmful; see README "Performance")
   --quiet            no heartbeats
-
-Multi-resolution note: mutter creates the virtual monitor with exactly the
-modes you pass; UU Remote (and GNOME display settings) can then switch among
-them at runtime via ApplyMonitorsConfig — verified working on mutter 50.1.
 
 How it works (verified against mutter 50.1 source + live testing, 2026-12-19):
 
-- With `modes`, mutter creates the virtual monitor immediately at the requested
-  size and the stream is non-resizable. UU Remote captures the monitor through
-  its own RecordMonitor session; UU Remote's capture stream keeps the monitor
-  rendered on its own (stage repaint follow-up loop), so NO local consumer is
-  required.
+- With `modes`, mutter creates the virtual monitor immediately at the
+  requested size and the stream is non-resizable. UU Remote captures the
+  monitor through its own RecordMonitor session; UU Remote's capture stream
+  keeps the monitor rendered on its own (stage repaint follow-up loop), so
+  NO local consumer is required.
 
 - Why there is no keep-alive consumer by default: a local consumer on the
   RecordVirtual stream makes mutter switch the virtual view's frame clock to
@@ -65,26 +47,17 @@ def fail(msg):
     sys.exit(1)
 
 # --- arguments -------------------------------------------------------------
-positional = []
 keep_alive = False
 quiet = False
-use_modes = True
 cursor_mode = 2
-modes_arg = None  # comma-separated "WxH,WxH,..." list
 argv = sys.argv[1:]
 i = 0
 while i < len(argv):
     a = argv[i]
     if a == '--keep-alive':
         keep_alive = True
-    elif a == '--no-modes':
-        use_modes = False
     elif a == '--quiet':
         quiet = True
-    elif a == '--modes':
-        i += 1
-        if i >= len(argv): fail('--modes needs a value')
-        modes_arg = argv[i]
     elif a == '--cursor-mode':
         i += 1
         if i >= len(argv): fail('--cursor-mode needs a value')
@@ -93,53 +66,17 @@ while i < len(argv):
         print(__doc__)
         sys.exit(0)
     else:
-        positional.append(a)
+        fail(f'unexpected argument: {a!r}')
     i += 1
 
-fps = int(positional[2]) if len(positional) > 2 else 60
 if cursor_mode not in (0, 1, 2):
     fail(f'invalid cursor-mode {cursor_mode}')
 
-# No built-in default UI scales: fractional scales corrupt the screen on
-# mutter 50.1 virtual monitors (see docstring). Request one explicitly with
-# WxH@SCALE in --modes; it is passed to mutter as the mode's `preferred-scale`.
-
-# Build the list of (w, h, scale) modes; scale is None for "mutter default".
-# The first entry is the preferred/default mode.
-# - --modes WxH[@S],...  -> explicit list (fps applies to all; @S sets that
-#                           mode's preferred scale)
-# - positional w h       -> single mode
-# - neither              -> sensible multi-resolution default
-if modes_arg is not None:
-    mode_list = []
-    for part in modes_arg.split(','):
-        part = part.strip().lower()
-        if not part:
-            continue
-        scale = None
-        if '@' in part:
-            part, scale_s = part.split('@', 1)
-            try:
-                scale = float(scale_s)
-            except ValueError:
-                fail(f'bad scale in --modes: {scale_s!r} (want a number)')
-            if scale <= 0:
-                fail(f'bad scale in --modes: {scale_s!r} (must be > 0)')
-        if 'x' not in part:
-            fail(f'bad mode in --modes: {part!r} (want WxH[@SCALE])')
-        sw, sh = part.split('x', 1)
-        mode_list.append((int(sw), int(sh), scale))
-    if not mode_list:
-        fail('--modes produced an empty list')
-elif len(positional) >= 2:
-    mode_list = [(int(positional[0]), int(positional[1]), None)]
-else:
-    # 2560x1440 first: same logical desktop as 4K@1.5, integer scaling,
-    # half the encode load (fractional scales corrupt — see docstring).
-    mode_list = [(mw, mh, None)
-                 for mw, mh in [(2560, 1440), (3840, 2160),
-                                (1920, 1080), (1280, 720)]]
-w, h = mode_list[0][:2]  # kept for the keep-alive caps / messages
+# Fixed setup — one mode, no mode/scale options (see docstring).
+FIXED_W, FIXED_H = 3840, 2160
+FIXED_FPS = 60
+FIXED_SCALE = 1.5
+w, h = FIXED_W, FIXED_H  # keep-alive caps / messages
 
 # --- globals ---------------------------------------------------------------
 DBusGMainLoop(set_as_default=True)
@@ -258,24 +195,18 @@ def recreate():
     return False
 
 def build_opts():
-    opts_dict = {
+    mode_dict = {
+        'size': (dbus.UInt32(FIXED_W), dbus.UInt32(FIXED_H)),
+        'refresh-rate': dbus.Double(float(FIXED_FPS)),
+        'is-preferred': dbus.Boolean(True, variant_level=1),
+        'preferred-scale': dbus.Double(FIXED_SCALE),
+    }
+    return dbus.Dictionary({
         'is-platform': dbus.Boolean(True, variant_level=1),
         'cursor-mode': dbus.UInt32(cursor_mode, variant_level=1),
-    }
-    if use_modes:
-        modes = []
-        for idx, (mw, mh, mscale) in enumerate(mode_list):
-            mode_dict = {
-                'size': (dbus.UInt32(mw), dbus.UInt32(mh)),
-                'refresh-rate': dbus.Double(float(fps)),
-                'is-preferred': dbus.Boolean(idx == 0, variant_level=1),
-            }
-            if mscale is not None:
-                mode_dict['preferred-scale'] = dbus.Double(float(mscale))
-            modes.append(dbus.Dictionary(mode_dict, signature='sv'))
-        opts_dict['modes'] = dbus.Array(modes, signature='a{sv}',
-                                        variant_level=1)
-    return dbus.Dictionary(opts_dict, signature='sv')
+        'modes': dbus.Array([dbus.Dictionary(mode_dict, signature='sv')],
+                            signature='a{sv}', variant_level=1),
+    }, signature='sv')
 
 def make_session():
     sc = bus.get_object(sc_name, '/org/gnome/Mutter/ScreenCast')
@@ -295,11 +226,8 @@ def make_session():
     return sess, strm, strm_path
 
 # --- main ------------------------------------------------------------------
-modes_desc = ', '.join(
-    (f'{mw}x{mh}@{mscale:g}' if mscale is not None else f'{mw}x{mh}')
-    for mw, mh, mscale in mode_list)
-print(f'modes: {modes_desc} @{fps}  cursor-mode: {cursor_mode}  '
-      f'keep-alive: {keep_alive}  modes-prop: {use_modes}', flush=True)
+print(f'modes: {FIXED_W}x{FIXED_H}@{FIXED_SCALE:g} @{FIXED_FPS}  '
+      f'cursor-mode: {cursor_mode}  keep-alive: {keep_alive}', flush=True)
 sess, strm, strm_path = make_session()
 print(f'session: stream {strm_path}', flush=True)
 GLib.timeout_add(500, print_monitor_info)
