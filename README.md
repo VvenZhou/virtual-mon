@@ -2,8 +2,8 @@
 
 A virtual monitor for GNOME/Mutter, built for UU Remote (uuyc) remote capture.
 It exposes a high-resolution virtual display (`Meta-0`) that UU Remote captures
-and streams to a controller — with multi-resolution modes and steady 4K@60
-rendering.
+and streams to a controller — with multi-resolution modes (2560x1440 default,
+4K available) and steady 60 Hz rendering.
 
 Tested on Ubuntu 26.04, Mutter 50.1, PipeWire 1.6.2, GStreamer 1.28.2,
 uuyc 4.50, Intel Iris Xe (Alder Lake-P).
@@ -12,13 +12,15 @@ uuyc 4.50, Intel Iris Xe (Alder Lake-P).
 
 - **Virtual monitor over D-Bus** — Mutter's `org.gnome.Mutter.ScreenCast`
   `RecordVirtual`; no compositor patches, no extra daemons.
-- **Multi-resolution** — default modes 3840x2160 (preferred), 2560x1440,
+- **Multi-resolution** — default modes 2560x1440 (preferred), 3840x2160,
   1920x1080, 1280x720, all @60 Hz. UU Remote / GNOME display settings can
   switch among them at runtime (verified live 4K → 1080p on Mutter 50.1).
-- **4K @ 1.5× scaling by default** — the 3840x2160 mode carries mutter's
-  `preferred-scale` 1.5, so the monitor comes up at logical 2560x1440:
-  uuyc streams crisp 4K while the remote UI stays readable. Override per
-  mode with `WxH@SCALE` (see Usage).
+- **Integer scaling only by default** — fractional scales corrupt the
+  rendered screen on mutter 50.1 virtual monitors (reproduced 2026-12-19),
+  so modes come up at mutter's default integer scale. The default 2560x1440
+  mode gives the same logical desktop area as 4K@1.5 with half the
+  capture/encode load. Request a scale explicitly with `WxH@SCALE` (see
+  Usage) if your stack tolerates it.
 - **No local consumer** — UU Remote's own capture keeps the monitor rendered;
   attaching anything locally actively degrades it (see Performance).
 - **Self-healing** — if the session is closed externally (e.g. UU Remote's
@@ -38,10 +40,10 @@ uuyc 4.50, Intel Iris Xe (Alder Lake-P).
 ## Usage
 
 ```bash
-./virtual-mon.py                     # default: 4K@1.5x / 1440p / 1080p / 720p @ 60 Hz
+./virtual-mon.py                     # default: 1440p / 4K / 1080p / 720p @ 60 Hz
 ./virtual-mon.py 2560 1440           # single mode, fps defaults to 60
 ./virtual-mon.py 3840 2160 60        # single mode with explicit fps
-./virtual-mon.py --modes 3840x2160@1.5,1920x1080
+./virtual-mon.py --modes 3840x2160,1920x1080
 ./virtual-mon.py --cursor-mode 1     # embedded cursor instead of metadata
 ./virtual-mon.py --keep-alive        # experimental local consumer (see below)
 ./virtual-mon.py --quiet             # no keep-alive heartbeats
@@ -51,18 +53,22 @@ uuyc 4.50, Intel Iris Xe (Alder Lake-P).
 | argument | meaning |
 |---|---|
 | `w h [fps]` (positional) | single virtual monitor mode; `fps` defaults to 60 |
-| `--modes WxH[@SCALE],...` | comma-separated mode list; each entry `WxH` or `WxH@SCALE` (SCALE overrides the built-in per-resolution default); **first entry = preferred/default**; `fps` applies to all; takes precedence over positional args |
+| `--modes WxH[@SCALE],...` | comma-separated mode list; each entry `WxH` or `WxH@SCALE` (SCALE sets that mode's preferred scale; no built-in default); **first entry = preferred/default**; `fps` applies to all; takes precedence over positional args |
 | `--no-modes` | don't pass `modes` to `RecordVirtual` (legacy behavior — the monitor then only appears once a consumer negotiates a format; do not use with uuyc) |
 | `--cursor-mode N` | `0`=hidden, `1`=embedded, `2`=metadata (default `2`) |
 | `--keep-alive` | also consume the stream locally (off by default — harmful, see Performance) |
 | `--quiet` | suppress heartbeats |
 
-**Default scaling:** 3840x2160 modes get 1.5× scaling by default (logical
-2560x1440) — uuyc streams crisp 4K while the remote UI stays readable. This
-is mutter's `preferred-scale` mode property, applied when the monitor's
-layout is computed. Other resolutions get mutter's default (1.0 for virtual
-monitors, which have no physical size to derive a scale from). Override per
-mode with `WxH@SCALE`, e.g. `--modes 3840x2160@1,1920x1080` for 1:1 pixels.
+**Default scaling:** none — modes come up at mutter's default (integer)
+scale; virtual monitors have no physical size, so mutter's heuristic picks
+1.0 anyway. Fractional scales are deliberately avoided: on mutter 50.1 they
+corrupt the rendered screen of this virtual-monitor setup (reproduced
+2026-12-19: 4K@1.5 corrupted soon after being applied; integer scales stayed
+stable). The default mode list starts at 2560x1440 — the same logical desktop
+area as 4K@1.5 (2560x1440) at half the capture/encode pixel load. If you want
+a scale anyway, pass `WxH@SCALE` (e.g. `--modes 3840x2160@1,1920x1080` for
+1:1 pixels); mutter applies it as the mode's `preferred-scale` when the
+layout is computed.
 
 The script prints the exposed modes, the session's stream path, and the
 virtual monitor's connector/mode so you can identify it in UU Remote.
@@ -161,6 +167,14 @@ churn — not a defect in the monitor setup. Fix: reconnect uuyc (fresh
 session); that clears the bindings. The script's auto-recreate handles the
 monitor side. Note: the recreate cap is 10 *consecutive* session closures, and
 each uuyc reconnect consumes one retry.
+
+**Screen corrupts (pink/garbled) after a fractional scale on the virtual
+monitor.** Reproduced 2026-12-19 on mutter 50.1: applying 1.5 to the 4K mode
+corrupted the rendered screen within minutes; integer scales stayed stable.
+A uuyc reconnect rebuilds the capture/encoder context and clears the client
+view, but re-applying a fractional scale brings it back. Keep integer scales
+(e.g. the default 2560x1440@1.0); request fractional ones with `WxH@SCALE`
+only if your stack tolerates them.
 
 **pipewiresrc receives no real frames.** On this stack (gst 1.28.2 /
 pipewire 1.6.2), `pipewiresrc` against mutter's screen-cast producers

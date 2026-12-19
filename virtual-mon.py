@@ -8,17 +8,19 @@ Usage: virtual-mon.py [width height fps] [--modes WxH,WxH,...] [--keep-alive]
   --modes LIST       comma-separated mode list; the monitor exposes ALL of them
                      so the resolution can be changed from the UU Remote client
                      (first entry = preferred/default). fps applies to all.
-                     Each entry is WxH or WxH@SCALE (scale = UI scale factor,
-                     e.g. 3840x2160@1.5); SCALE overrides the built-in default
-                     for that resolution.
-                     Example: --modes 3840x2160@1.5,1920x1080
+                     Each entry is WxH or WxH@SCALE (scale = UI scale factor
+                     for that mode, e.g. 3840x2160@2).
+                     Example: --modes 2560x1440,3840x2160
   (no mode args)     default to the multi-resolution list above
 
-Default scaling: 3840x2160 modes get 1.5x scaling by default (logical
-2560x1440) — uuyc streams crisp 4K while the desktop UI stays a comfortable
-size. This is mutter's `preferred-scale` mode property; it becomes the
-monitor's default scale when the layout is computed. Override per mode with
-WxH@SCALE in --modes (e.g. 3840x2160@1 for 1:1 pixels).
+Default scaling: none — modes come up at mutter's default (integer) scale.
+Fractional scales are deliberately NOT used by default: on mutter 50.1 they
+corrupt the rendered screen of this virtual-monitor setup (reproduced
+2026-12-19: 4K@1.5 corrupted within minutes of being applied, while integer
+scales stayed stable). The default mode list therefore starts at 2560x1440 —
+the same logical desktop area as 4K@1.5 (2560x1440) but with integer scaling
+and half the capture/encode pixel load. WxH@SCALE in --modes still requests a
+scale explicitly (not recommended on this stack).
   --keep-alive       ALSO consume the stream locally (off by default — see below)
   --no-modes         don't pass `modes` to RecordVirtual (legacy behaviour;
                      the monitor then only appears once a consumer negotiates
@@ -97,15 +99,14 @@ fps = int(positional[2]) if len(positional) > 2 else 60
 if cursor_mode not in (0, 1, 2):
     fail(f'invalid cursor-mode {cursor_mode}')
 
-# Built-in default UI scale per resolution: 4K gets 1.5x (logical 2560x1440)
-# so uuyc streams crisp 4K while the UI stays readable. Override per mode with
-# WxH@SCALE in --modes. Passed to mutter as the mode's `preferred-scale`.
-DEFAULT_SCALES = {(3840, 2160): 1.5}
+# No built-in default UI scales: fractional scales corrupt the screen on
+# mutter 50.1 virtual monitors (see docstring). Request one explicitly with
+# WxH@SCALE in --modes; it is passed to mutter as the mode's `preferred-scale`.
 
 # Build the list of (w, h, scale) modes; scale is None for "mutter default".
 # The first entry is the preferred/default mode.
-# - --modes WxH[@S],...  -> explicit list (fps applies to all; @S overrides
-#                           the built-in default for that resolution)
+# - --modes WxH[@S],...  -> explicit list (fps applies to all; @S sets that
+#                           mode's preferred scale)
 # - positional w h       -> single mode
 # - neither              -> sensible multi-resolution default
 if modes_arg is not None:
@@ -126,18 +127,16 @@ if modes_arg is not None:
         if 'x' not in part:
             fail(f'bad mode in --modes: {part!r} (want WxH[@SCALE])')
         sw, sh = part.split('x', 1)
-        size = (int(sw), int(sh))
-        if scale is None:
-            scale = DEFAULT_SCALES.get(size)
-        mode_list.append((size[0], size[1], scale))
+        mode_list.append((int(sw), int(sh), scale))
     if not mode_list:
         fail('--modes produced an empty list')
 elif len(positional) >= 2:
-    size = (int(positional[0]), int(positional[1]))
-    mode_list = [(size[0], size[1], DEFAULT_SCALES.get(size))]
+    mode_list = [(int(positional[0]), int(positional[1]), None)]
 else:
-    mode_list = [(mw, mh, DEFAULT_SCALES.get((mw, mh)))
-                 for mw, mh in [(3840, 2160), (2560, 1440),
+    # 2560x1440 first: same logical desktop as 4K@1.5, integer scaling,
+    # half the encode load (fractional scales corrupt — see docstring).
+    mode_list = [(mw, mh, None)
+                 for mw, mh in [(2560, 1440), (3840, 2160),
                                 (1920, 1080), (1280, 720)]]
 w, h = mode_list[0][:2]  # kept for the keep-alive caps / messages
 
