@@ -168,19 +168,26 @@ session); that clears the bindings. The script's auto-recreate handles the
 monitor side. Note: the recreate cap is 10 *consecutive* session closures, and
 each uuyc reconnect consumes one retry.
 
-**Screen corrupts (pink/garbled) in the UU Remote client.** Reproduced twice
-on 2026-12-19 on mutter 50.1: colored bands/wash over otherwise legible
-content on both captured screens, while kernel, mutter and uuyc logs stay
-silent and all capture links stay healthy — so the corruption lives in the
-uuyc capture/encode (or controller decode) session state, not in mutter's
-rendering. A uuyc reconnect rebuilds the encoder/decoder context and always
-clears it. A controlled test showed fractional scales (1.5 on 4K) make it
-recur soon after being applied, and a second episode followed a fresh virtual
-stream + encoder re-init at integer scale; the common factor is uuyc session
-churn, not any single setting. If it recurs: reconnect uuyc first, then note
-what action preceded it (scale change, monitor recreate, reconnect) to narrow
-the trigger. Keep integer scales (the default 2560x1440@1.0) to reduce the
-chance of recurrence.
+**Screen corrupts (pink/garbled or color bands) in the UU Remote client.**
+Reproduced three times on 2026-12-19 on mutter 50.1: colored bands/wash over
+otherwise legible content on both captured screens, while kernel, mutter and
+uuyc logs stay silent and all capture links stay healthy — so the corruption
+lives in the uuyc capture/encode (or controller decode) session state, not in
+mutter's rendering. A uuyc reconnect rebuilds the encoder/decoder context and
+always clears it (3/3 episodes). Observed timing: every episode began within
+~10 minutes of a uuyc encoder (re-)init; one onset coincided with a virtual
+monitor being added (encoder init 14 s later); one followed a quiet period
+with no host-side event; and a controlled test showed fractional scales
+(1.5 on 4K) make it recur soon after being applied. The trigger is not
+definitively isolated (uuyc encoder context vs controller decoder vs a race
+between encoder init and mutter display reconfiguration). Operational rules
+that minimize it: reconnect uuyc during a quiet window (no mode/scale/screen
+changes for ~30 s around it); pin eDP-1 to a single mode (the 1200<->1080
+flip-flop recreates uuyc's eDP encoder on every connect); avoid changing
+resolutions or scales immediately after a reconnect; keep integer scales.
+If it recurs: reconnect during a quiet window first; if it persists, restart
+the UU client app on the controller — that separates host-side from
+controller-side.
 
 **pipewiresrc receives no real frames.** On this stack (gst 1.28.2 /
 pipewire 1.6.2), `pipewiresrc` against mutter's screen-cast producers
