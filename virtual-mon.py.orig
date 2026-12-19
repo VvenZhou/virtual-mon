@@ -1,0 +1,74 @@
+#!/usr/bin/env python3
+import sys, signal, dbus
+from dbus.mainloop.glib import DBusGMainLoop
+import gi
+
+gi.require_version('Gst', '1.0')
+from gi.repository import GLib, Gst
+
+w = int(sys.argv[1]) if len(sys.argv) > 1 else 3840
+h = int(sys.argv[2]) if len(sys.argv) > 2 else 2160
+fps = int(sys.argv[3]) if len(sys.argv) > 3 else 60
+
+DBusGMainLoop(set_as_default=True)
+Gst.init(None)
+
+bus = dbus.SessionBus()
+sc_name = 'org.gnome.Mutter.ScreenCast'
+sess_name = f'{sc_name}.Session'
+strm_name = f'{sc_name}.Stream'
+
+sc = bus.get_object(sc_name, '/org/gnome/Mutter/ScreenCast')
+sess_path = sc.CreateSession(dbus.Dictionary({}, signature='sv'), dbus_interface=sc_name)
+sess = bus.get_object(sc_name, sess_path)
+
+opts = dbus.Dictionary({
+    'is-platform': dbus.Boolean(True, variant_level=1),
+    'cursor-mode': dbus.UInt32(1, variant_level=1)
+}, signature='sv')
+
+strm_path = sess.RecordVirtual(opts, dbus_interface=sess_name)
+strm = bus.get_object(sc_name, strm_path)
+pipe = None
+loop = GLib.MainLoop()
+
+def stop(*_):
+    if pipe: pipe.set_state(Gst.State.NULL)
+    try: sess.Stop(dbus_interface=sess_name)
+    except Exception: pass
+    loop.quit()
+
+def on_msg(gst_bus, msg):
+    if msg.type == Gst.MessageType.ERROR:
+        err, dbg = msg.parse_error()
+        print(f"ERROR: {err}\nDEBUG: {dbg}")
+        stop()
+    elif msg.type == Gst.MessageType.WARNING:
+        warn, dbg = msg.parse_warning()
+        print(f"WARNING: {warn}\nDEBUG: {dbg}")
+    elif msg.type == Gst.MessageType.STATE_CHANGED and msg.src == pipe:
+        old_s, new_s, _ = msg.parse_state_changed()
+        print(f"Pipeline state: {old_s.value_nick} -> {new_s.value_nick}")
+
+def on_added(node):
+    global pipe
+    print(f"Got PipeWire node ID: {node}")
+    desc = (
+        f"pipewiresrc path={node} ! "
+        f"video/x-raw,format=BGRx,width={w},height={h},max-framerate={fps}/1 ! "
+        f"fakesink sync=false"
+    )
+    pipe = Gst.parse_launch(desc)
+    gst_bus = pipe.get_bus()
+    gst_bus.add_signal_watch()
+    gst_bus.connect('message', on_msg)
+    ret = pipe.set_state(Gst.State.PLAYING)
+    print(f"set_state returned: {ret.value_nick}")
+
+strm.connect_to_signal('PipeWireStreamAdded', on_added, dbus_interface=strm_name)
+sess.Start(dbus_interface=sess_name)
+
+signal.signal(signal.SIGINT, stop)
+signal.signal(signal.SIGTERM, stop)
+loop.run()
+
