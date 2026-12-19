@@ -179,15 +179,19 @@ always clears it (3/3 episodes). Observed timing: every episode began within
 monitor being added (encoder init 14 s later); one followed a quiet period
 with no host-side event; and a controlled test showed fractional scales
 (1.5 on 4K) make it recur soon after being applied. The trigger is not
-definitively isolated (uuyc encoder context vs controller decoder vs a race
-between encoder init and mutter display reconfiguration). Operational rules
-that minimize it: reconnect uuyc during a quiet window (no mode/scale/screen
-changes for ~30 s around it); pin eDP-1 to a single mode (the 1200<->1080
-flip-flop recreates uuyc's eDP encoder on every connect); avoid changing
-resolutions or scales immediately after a reconnect; keep integer scales.
-If it recurs: reconnect during a quiet window first; if it persists, restart
-the UU client app on the controller — that separates host-side from
-controller-side.
+definitively isolated for episode 1, but episodes 3-4 pin it to a
+**resolution change on a captured screen while uuyc is capturing**: mutter
+reconfigures the capture buffers mid-session (stage logs `Can't update stage
+views actor ... [MetaSurfaceActorWayland] ... needs an allocation` at the
+switch; every link renegotiates, and the eDP links' dmabuf modifier changes
+afterwards) while uuyc's encoder keeps stale descriptors and emits corrupted
+frames. Operational rule: **reconnect uuyc after every resolution or scale
+change** on a captured screen — that rebuilds the encoders against the new
+buffers and has cleared every episode. Also: pin eDP-1 to a single mode (the
+1200<->1080 flip-flop recreates uuyc's eDP encoder on every connect); keep
+integer scales (fractional ones made it recur soonest). If it ever persists
+through a reconnect, restart the UU client app on the controller — that
+separates host-side from controller-side.
 
 **pipewiresrc receives no real frames.** On this stack (gst 1.28.2 /
 pipewire 1.6.2), `pipewiresrc` against mutter's screen-cast producers
