@@ -16,8 +16,9 @@ Usage: virtual-mon.py [width height fps] [--modes WxH,WxH,...] [--keep-alive]
 Default scaling: none — modes come up at mutter's default (integer) scale.
 Fractional scales are deliberately NOT used by default: on mutter 50.1 they
 corrupt the rendered screen of this virtual-monitor setup (reproduced
-2026-12-19: 4K@1.5 corrupted within minutes of being applied, while integer
-scales stayed stable). The default mode list therefore starts at 2560x1440 —
+2026-12-19: 4K@1.5 corrupted within minutes of being applied; the corruption
+is session-level — a uuyc reconnect clears it — but fractional scales made it
+recur soonest). The default mode list therefore starts at 2560x1440 —
 the same logical desktop area as 4K@1.5 (2560x1440) but with integer scaling
 and half the capture/encode pixel load. WxH@SCALE in --modes still requests a
 scale explicitly (not recommended on this stack).

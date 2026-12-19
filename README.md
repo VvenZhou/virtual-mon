@@ -168,13 +168,19 @@ session); that clears the bindings. The script's auto-recreate handles the
 monitor side. Note: the recreate cap is 10 *consecutive* session closures, and
 each uuyc reconnect consumes one retry.
 
-**Screen corrupts (pink/garbled) after a fractional scale on the virtual
-monitor.** Reproduced 2026-12-19 on mutter 50.1: applying 1.5 to the 4K mode
-corrupted the rendered screen within minutes; integer scales stayed stable.
-A uuyc reconnect rebuilds the capture/encoder context and clears the client
-view, but re-applying a fractional scale brings it back. Keep integer scales
-(e.g. the default 2560x1440@1.0); request fractional ones with `WxH@SCALE`
-only if your stack tolerates them.
+**Screen corrupts (pink/garbled) in the UU Remote client.** Reproduced twice
+on 2026-12-19 on mutter 50.1: colored bands/wash over otherwise legible
+content on both captured screens, while kernel, mutter and uuyc logs stay
+silent and all capture links stay healthy — so the corruption lives in the
+uuyc capture/encode (or controller decode) session state, not in mutter's
+rendering. A uuyc reconnect rebuilds the encoder/decoder context and always
+clears it. A controlled test showed fractional scales (1.5 on 4K) make it
+recur soon after being applied, and a second episode followed a fresh virtual
+stream + encoder re-init at integer scale; the common factor is uuyc session
+churn, not any single setting. If it recurs: reconnect uuyc first, then note
+what action preceded it (scale change, monitor recreate, reconnect) to narrow
+the trigger. Keep integer scales (the default 2560x1440@1.0) to reduce the
+chance of recurrence.
 
 **pipewiresrc receives no real frames.** On this stack (gst 1.28.2 /
 pipewire 1.6.2), `pipewiresrc` against mutter's screen-cast producers
