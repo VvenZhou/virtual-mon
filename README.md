@@ -25,7 +25,8 @@ uuyc 4.50, Intel Iris Xe (Alder Lake-P).
   attaching anything locally actively degrades it (see Performance).
 - **Self-healing** — if the session is closed externally (e.g. UU Remote's
   display-restore wiping the layout), the script recreates it automatically
-  (10 retries, 2 s backoff).
+  with a growing backoff (2→4→8→16→30 s, 10 attempts) so a client-side
+  close-loop doesn't feed mutter stage churn (the corruption trigger).
 - **Stable by pinning** — run with a single mode (`--modes 2560x1440`) to
   expose exactly one resolution: mutter then rejects client-side resolution
   switches, which are the corruption trigger (see Troubleshooting). Change

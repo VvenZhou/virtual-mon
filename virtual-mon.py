@@ -168,28 +168,37 @@ def on_added(node):
     if keep_alive:
         start_keep_alive(node)
 
-def on_closed(*_):
+def schedule_recreate():
     global retries
     retries += 1
-    print(f'session closed externally '
-          f'(recreate attempt {retries}/{MAX_RETRIES})',
-          file=sys.stderr, flush=True)
+    if retries > MAX_RETRIES:
+        fail('too many session closures; giving up')
+    # Growing backoff: an external wiper (e.g. a remote client's display
+    # restore) can close sessions in a loop; hammering it with fixed 2 s
+    # retries feeds mutter stage churn (the corruption trigger) and burns
+    # the retry budget. Back off 2->4->8->16->30 s instead.
+    delay = min(2 * 2 ** (retries - 1), 30)
+    print(f'session closed externally (recreate attempt {retries}/'
+          f'{MAX_RETRIES} in {delay}s)', file=sys.stderr, flush=True)
+    GLib.timeout_add(delay * 1000, recreate)
+
+def on_closed(*_):
     if pipe is not None:
         try:
             pipe.set_state(Gst.State.NULL)
         except Exception:
             pass
-    if retries > MAX_RETRIES:
-        fail('too many session closures; giving up')
-    GLib.timeout_add(2000, recreate)
+    schedule_recreate()
 
 def recreate():
-    global sess, strm
+    global sess, strm, retries
     try:
         sess, strm, path = make_session()
     except Exception as e:
         print(f'recreate failed: {e}', file=sys.stderr, flush=True)
-        return True  # retry again in 2s
+        schedule_recreate()
+        return False
+    retries = 0  # session back; next closure starts a fresh backoff
     print(f'recreated: {path}', flush=True)
     GLib.timeout_add(500, print_monitor_info)
     return False
