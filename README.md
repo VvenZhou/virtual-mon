@@ -26,6 +26,10 @@ uuyc 4.50, Intel Iris Xe (Alder Lake-P).
 - **Self-healing** — if the session is closed externally (e.g. UU Remote's
   display-restore wiping the layout), the script recreates it automatically
   (10 retries, 2 s backoff).
+- **Stable by pinning** — run with a single mode (`--modes 2560x1440`) to
+  expose exactly one resolution: mutter then rejects client-side resolution
+  switches, which are the corruption trigger (see Troubleshooting). Change
+  resolution deliberately by restarting the script with a new mode.
 - **Cursor metadata mode** (`cursor-mode=2`, default) — UU Remote draws the
   cursor itself; cheaper than mutter-side compositing.
 
