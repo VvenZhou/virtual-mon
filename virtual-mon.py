@@ -5,11 +5,20 @@ Usage: virtual-mon.py [width height fps] [--modes WxH,WxH,...] [--keep-alive]
                       [--no-modes] [--cursor-mode N] [--quiet]
 
   width height fps   single virtual monitor mode (e.g. 3840 2160 60)
-  --modes LIST       comma-separated WxH list; the monitor exposes ALL of them
+  --modes LIST       comma-separated mode list; the monitor exposes ALL of them
                      so the resolution can be changed from the UU Remote client
                      (first entry = preferred/default). fps applies to all.
-                     Example: --modes 3840x2160,2560x1440,1920x1080,1280x720
+                     Each entry is WxH or WxH@SCALE (scale = UI scale factor,
+                     e.g. 3840x2160@1.5); SCALE overrides the built-in default
+                     for that resolution.
+                     Example: --modes 3840x2160@1.5,1920x1080
   (no mode args)     default to the multi-resolution list above
+
+Default scaling: 3840x2160 modes get 1.5x scaling by default (logical
+2560x1440) — uuyc streams crisp 4K while the desktop UI stays a comfortable
+size. This is mutter's `preferred-scale` mode property; it becomes the
+monitor's default scale when the layout is computed. Override per mode with
+WxH@SCALE in --modes (e.g. 3840x2160@1 for 1:1 pixels).
   --keep-alive       ALSO consume the stream locally (off by default — see below)
   --no-modes         don't pass `modes` to RecordVirtual (legacy behaviour;
                      the monitor then only appears once a consumer negotiates
@@ -88,8 +97,15 @@ fps = int(positional[2]) if len(positional) > 2 else 60
 if cursor_mode not in (0, 1, 2):
     fail(f'invalid cursor-mode {cursor_mode}')
 
-# Build the list of (w, h) modes. First entry is the preferred/default mode.
-# - --modes WxH,WxH,...  -> explicit list (fps applies to all)
+# Built-in default UI scale per resolution: 4K gets 1.5x (logical 2560x1440)
+# so uuyc streams crisp 4K while the UI stays readable. Override per mode with
+# WxH@SCALE in --modes. Passed to mutter as the mode's `preferred-scale`.
+DEFAULT_SCALES = {(3840, 2160): 1.5}
+
+# Build the list of (w, h, scale) modes; scale is None for "mutter default".
+# The first entry is the preferred/default mode.
+# - --modes WxH[@S],...  -> explicit list (fps applies to all; @S overrides
+#                           the built-in default for that resolution)
 # - positional w h       -> single mode
 # - neither              -> sensible multi-resolution default
 if modes_arg is not None:
@@ -98,17 +114,32 @@ if modes_arg is not None:
         part = part.strip().lower()
         if not part:
             continue
+        scale = None
+        if '@' in part:
+            part, scale_s = part.split('@', 1)
+            try:
+                scale = float(scale_s)
+            except ValueError:
+                fail(f'bad scale in --modes: {scale_s!r} (want a number)')
+            if scale <= 0:
+                fail(f'bad scale in --modes: {scale_s!r} (must be > 0)')
         if 'x' not in part:
-            fail(f'bad mode in --modes: {part!r} (want WxH)')
+            fail(f'bad mode in --modes: {part!r} (want WxH[@SCALE])')
         sw, sh = part.split('x', 1)
-        mode_list.append((int(sw), int(sh)))
+        size = (int(sw), int(sh))
+        if scale is None:
+            scale = DEFAULT_SCALES.get(size)
+        mode_list.append((size[0], size[1], scale))
     if not mode_list:
         fail('--modes produced an empty list')
 elif len(positional) >= 2:
-    mode_list = [(int(positional[0]), int(positional[1]))]
+    size = (int(positional[0]), int(positional[1]))
+    mode_list = [(size[0], size[1], DEFAULT_SCALES.get(size))]
 else:
-    mode_list = [(3840, 2160), (2560, 1440), (1920, 1080), (1280, 720)]
-w, h = mode_list[0]  # kept for the keep-alive caps / messages
+    mode_list = [(mw, mh, DEFAULT_SCALES.get((mw, mh)))
+                 for mw, mh in [(3840, 2160), (2560, 1440),
+                                (1920, 1080), (1280, 720)]]
+w, h = mode_list[0][:2]  # kept for the keep-alive caps / messages
 
 # --- globals ---------------------------------------------------------------
 DBusGMainLoop(set_as_default=True)
@@ -233,12 +264,15 @@ def build_opts():
     }
     if use_modes:
         modes = []
-        for idx, (mw, mh) in enumerate(mode_list):
-            modes.append(dbus.Dictionary({
+        for idx, (mw, mh, mscale) in enumerate(mode_list):
+            mode_dict = {
                 'size': (dbus.UInt32(mw), dbus.UInt32(mh)),
                 'refresh-rate': dbus.Double(float(fps)),
                 'is-preferred': dbus.Boolean(idx == 0, variant_level=1),
-            }, signature='sv'))
+            }
+            if mscale is not None:
+                mode_dict['preferred-scale'] = dbus.Double(float(mscale))
+            modes.append(dbus.Dictionary(mode_dict, signature='sv'))
         opts_dict['modes'] = dbus.Array(modes, signature='a{sv}',
                                         variant_level=1)
     return dbus.Dictionary(opts_dict, signature='sv')
@@ -261,7 +295,9 @@ def make_session():
     return sess, strm, strm_path
 
 # --- main ------------------------------------------------------------------
-modes_desc = ', '.join(f'{mw}x{mh}' for mw, mh in mode_list)
+modes_desc = ', '.join(
+    (f'{mw}x{mh}@{mscale:g}' if mscale is not None else f'{mw}x{mh}')
+    for mw, mh, mscale in mode_list)
 print(f'modes: {modes_desc} @{fps}  cursor-mode: {cursor_mode}  '
       f'keep-alive: {keep_alive}  modes-prop: {use_modes}', flush=True)
 sess, strm, strm_path = make_session()

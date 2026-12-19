@@ -15,6 +15,10 @@ uuyc 4.50, Intel Iris Xe (Alder Lake-P).
 - **Multi-resolution** — default modes 3840x2160 (preferred), 2560x1440,
   1920x1080, 1280x720, all @60 Hz. UU Remote / GNOME display settings can
   switch among them at runtime (verified live 4K → 1080p on Mutter 50.1).
+- **4K @ 1.5× scaling by default** — the 3840x2160 mode carries mutter's
+  `preferred-scale` 1.5, so the monitor comes up at logical 2560x1440:
+  uuyc streams crisp 4K while the remote UI stays readable. Override per
+  mode with `WxH@SCALE` (see Usage).
 - **No local consumer** — UU Remote's own capture keeps the monitor rendered;
   attaching anything locally actively degrades it (see Performance).
 - **Self-healing** — if the session is closed externally (e.g. UU Remote's
@@ -34,10 +38,10 @@ uuyc 4.50, Intel Iris Xe (Alder Lake-P).
 ## Usage
 
 ```bash
-./virtual-mon.py                     # default: 4K/1440p/1080p/720p @ 60 Hz
+./virtual-mon.py                     # default: 4K@1.5x / 1440p / 1080p / 720p @ 60 Hz
 ./virtual-mon.py 2560 1440           # single mode, fps defaults to 60
 ./virtual-mon.py 3840 2160 60        # single mode with explicit fps
-./virtual-mon.py --modes 3840x2160,1920x1080
+./virtual-mon.py --modes 3840x2160@1.5,1920x1080
 ./virtual-mon.py --cursor-mode 1     # embedded cursor instead of metadata
 ./virtual-mon.py --keep-alive        # experimental local consumer (see below)
 ./virtual-mon.py --quiet             # no keep-alive heartbeats
@@ -47,11 +51,18 @@ uuyc 4.50, Intel Iris Xe (Alder Lake-P).
 | argument | meaning |
 |---|---|
 | `w h [fps]` (positional) | single virtual monitor mode; `fps` defaults to 60 |
-| `--modes WxH,WxH,...` | comma-separated mode list; **first entry = preferred/default**; `fps` applies to all; takes precedence over positional args |
+| `--modes WxH[@SCALE],...` | comma-separated mode list; each entry `WxH` or `WxH@SCALE` (SCALE overrides the built-in per-resolution default); **first entry = preferred/default**; `fps` applies to all; takes precedence over positional args |
 | `--no-modes` | don't pass `modes` to `RecordVirtual` (legacy behavior — the monitor then only appears once a consumer negotiates a format; do not use with uuyc) |
 | `--cursor-mode N` | `0`=hidden, `1`=embedded, `2`=metadata (default `2`) |
 | `--keep-alive` | also consume the stream locally (off by default — harmful, see Performance) |
 | `--quiet` | suppress heartbeats |
+
+**Default scaling:** 3840x2160 modes get 1.5× scaling by default (logical
+2560x1440) — uuyc streams crisp 4K while the remote UI stays readable. This
+is mutter's `preferred-scale` mode property, applied when the monitor's
+layout is computed. Other resolutions get mutter's default (1.0 for virtual
+monitors, which have no physical size to derive a scale from). Override per
+mode with `WxH@SCALE`, e.g. `--modes 3840x2160@1,1920x1080` for 1:1 pixels.
 
 The script prints the exposed modes, the session's stream path, and the
 virtual monitor's connector/mode so you can identify it in UU Remote.
@@ -84,9 +95,12 @@ Mutter's screen-cast API (`org.gnome.Mutter.ScreenCast`):
    is-preferred:(b), preferred-scale:(d)}` — at least one preferred required).
 3. With `modes`, the virtual monitor is created **immediately** at the
    preferred size, the stream is non-resizable, and the geometry is
-   compositor-owned. Without `modes`, mutter only creates the monitor once a
-   consumer negotiates a stream format (the original script's local consumer
-   existed purely to bootstrap this).
+   compositor-owned. A mode's `preferred-scale` becomes that mode's
+   **default scale**, which mutter applies when it computes the layout for
+   the freshly created monitor (verified: a 4K mode with `preferred-scale`
+   1.5 came up at logical 2560x1440). Without `modes`, mutter only creates
+   the monitor once a consumer negotiates a stream format (the original
+   script's local consumer existed purely to bootstrap this).
 4. The `PipeWireStreamAdded` signal reports capture nodes; the script uses it
    only for identification (and for the opt-in keep-alive), never attaches by
    default.
